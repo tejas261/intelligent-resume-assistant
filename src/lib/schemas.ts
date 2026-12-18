@@ -1,45 +1,45 @@
 import { z } from "zod";
 
-// The structuring prompt tells the LLM to use null for missing fields, and
-// models often emit numbers for fields like `year`. Accept string | number |
-// null | undefined and normalize, so validation reflects what LLMs actually
-// return rather than rejecting the whole resume.
-const llmString = z
+// Models emit numbers for fields like dates or years. Accept them and convert
+// to string, so validation matches what the model really returns.
+const llmText = z
   .union([z.string(), z.number()])
   .nullish()
-  .transform((v) => (v == null ? "" : String(v)));
+  .transform((v) => (v == null ? "" : String(v).trim()));
 
-const llmOptionalString = z
+const llmOptionalText = z
   .union([z.string(), z.number()])
   .nullish()
-  .transform((v) => (v == null ? undefined : String(v)));
+  .transform((v) => (v == null ? "" : String(v).trim()));
 
-export const ExperienceSchema = z.object({
-  title: llmString,
-  company: llmString,
-  duration: llmString,
-  description: llmString,
-});
+const llmList = z
+  .union([z.array(z.union([z.string(), z.number()])), z.null()])
+  .nullish()
+  .transform((v) =>
+    (v ?? []).map((x) => String(x).trim()).filter(Boolean)
+  );
 
-export const EducationSchema = z.object({
-  degree: llmString,
-  institution: llmString,
-  year: llmString,
-});
-
-export const ResumeDataSchema = z.object({
-  name: z.string(),
-  email: llmOptionalString,
-  phone: llmOptionalString,
-  skills: z.array(z.string()).default([]),
-  experience: z.array(ExperienceSchema).default([]),
-  education: z.array(EducationSchema).default([]),
-  summary: llmOptionalString,
+export const DocumentMetaSchema = z.object({
+  title: llmText,
+  subtitle: llmOptionalText.transform((v) => v || undefined),
+  summary: llmOptionalText.transform((v) => v || undefined),
+  topics: llmList,
+  highlights: z
+    .union(
+      [
+        z.array(z.object({ label: llmText, detail: llmText })),
+        z.null(),
+      ]
+    )
+    .nullish()
+    .transform((v) => (v ?? []).filter((h) => h.label || h.detail)),
+  dates: llmList,
+  figures: llmList,
 });
 
 export const StructuredOutputSchema = z.object({
   answer: z.string(),
   confidence: z.number().min(0).max(1),
-  source: z.enum(["resume", "inference"]),
+  source: z.enum(["document", "inference"]),
   missing_data: z.array(z.string()),
 });

@@ -1,28 +1,18 @@
-import type { ResumeData } from "@/types";
-import { chunkText, resumeToText } from "./chunker";
+import { chunkText } from "./chunker";
 import { buildIndex } from "./vector-store";
 
 /**
- * Ingest a resume into the RAG index for a session:
- * resume text -> chunks -> embeddings -> Chroma index.
- *
- * Prefers raw_text (the full original document). Falls back to a flattened
- * view of the structured fields when raw_text is missing (e.g. on restore,
- * where the client did not persist raw_text).
+ * Ingest a document into the RAG index for a session:
+ * text -> chunks -> embeddings -> vector store.
  *
  * @returns number of chunks indexed
  */
-export async function ingestResume(
+export async function ingestDocument(
   sessionId: string,
-  resume: ResumeData,
+  text: string,
 ): Promise<number> {
-  const source =
-    resume.raw_text && resume.raw_text.trim().length > 0
-      ? resume.raw_text
-      : resumeToText(resume);
-
-  const chunks = chunkText(source);
+  const chunks = chunkText(text);
   const count = await buildIndex(sessionId, chunks);
-  console.log(`[RAG] Ingested ${count} chunks for session ${sessionId}`);
+  console.log(`[RAG] Ingested ${count} chunks for document ${sessionId}`);
   return count;
 }

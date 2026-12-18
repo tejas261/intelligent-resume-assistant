@@ -1,11 +1,11 @@
 "use client";
 
-import type { ChatSession } from "@/types";
+import type { Session } from "@/types";
 
 interface SidebarProps {
-  sessions: ChatSession[];
+  sessions: Session[];
   activeSessionId: string | null;
-  onSelectSession: (session: ChatSession) => void;
+  onSelectSession: (session: Session) => void;
   onNewChat: () => void;
   onClose: () => void;
 }
@@ -90,7 +90,7 @@ export default function Sidebar({
                       isActive ? "text-white dark:text-neutral-900" : "text-neutral-800 dark:text-neutral-100"
                     }`}
                   >
-                    {session.resumeName}
+                    {session.document.name}
                   </p>
                   {firstUserMsg && (
                     <p

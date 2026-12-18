@@ -1,13 +1,13 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
-import type { ResumeData } from "@/types";
+import type { DocumentData } from "@/types";
 
-interface ResumeUploadProps {
-  onUpload: (sessionId: string, resume: ResumeData) => void;
+interface DocumentUploadProps {
+  onUpload: (sessionId: string, document: DocumentData, chunks: number) => void;
 }
 
-export default function ResumeUpload({ onUpload }: ResumeUploadProps) {
+export default function DocumentUpload({ onUpload }: DocumentUploadProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -18,9 +18,10 @@ export default function ResumeUpload({ onUpload }: ResumeUploadProps) {
   const handleFile = useCallback(
     async (file: File) => {
       const isPDF = file.type === "application/pdf";
-      const isText = file.type === "text/plain" || file.name.endsWith(".txt");
+      const isText =
+        file.type.startsWith("text/") || /\.(txt|md|markdown)$/i.test(file.name);
       if (!isPDF && !isText) {
-        setError("Please upload a PDF or text file.");
+        setError("Please upload a PDF, TXT or Markdown file.");
         return;
       }
 
@@ -48,15 +49,15 @@ export default function ResumeUpload({ onUpload }: ResumeUploadProps) {
           }
 
           if (!response.ok) {
-            throw new Error(data.error || "Failed to process resume");
+            throw new Error(data.error || "Failed to process the document");
           }
 
-          onUpload(data.sessionId, data.resume);
+          onUpload(data.sessionId, data.document, data.chunks);
           return;
         } catch (err) {
           if (attempt === 2 || !(err instanceof Error && err.message.includes("Rate limited"))) {
             setError(
-              err instanceof Error ? err.message : "Failed to process resume"
+              err instanceof Error ? err.message : "Failed to process the document"
             );
             break;
           }
@@ -92,7 +93,7 @@ export default function ResumeUpload({ onUpload }: ResumeUploadProps) {
     if (!pasteText.trim() || isLoading) return;
 
     const blob = new Blob([pasteText], { type: "text/plain" });
-    const file = new File([blob], "resume.txt", { type: "text/plain" });
+    const file = new File([blob], "document.txt", { type: "text/plain" });
     await handleFile(file);
   }, [pasteText, isLoading, handleFile]);
 
@@ -117,7 +118,7 @@ export default function ResumeUpload({ onUpload }: ResumeUploadProps) {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf,.txt,text/plain"
+          accept=".pdf,.txt,.md,.markdown,text/plain,text/markdown"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -129,7 +130,7 @@ export default function ResumeUpload({ onUpload }: ResumeUploadProps) {
           <div className="flex flex-col items-center gap-4 animate-fade-in">
             <div className="w-8 h-8 border-2 border-neutral-300 dark:border-neutral-600 border-t-neutral-900 dark:border-t-neutral-200 rounded-full animate-spin" />
             <p className="text-sm text-neutral-500 font-medium">
-              {error && error.includes("retrying") ? error : "Analyzing resume..."}
+              {error && error.includes("retrying") ? error : "Indexing document..."}
             </p>
           </div>
         ) : (
@@ -151,10 +152,10 @@ export default function ResumeUpload({ onUpload }: ResumeUploadProps) {
             </div>
             <div>
               <p className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
-                Drop your resume here
+                Drop your document here
               </p>
               <p className="text-xs text-neutral-400 mt-1">
-                or click to browse &middot; PDF or TXT
+                or click to browse &middot; PDF, TXT or Markdown
               </p>
             </div>
           </div>
@@ -176,7 +177,7 @@ export default function ResumeUpload({ onUpload }: ResumeUploadProps) {
             <textarea
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
-              placeholder="Paste resume content here..."
+              placeholder="Paste the document text here..."
               disabled={isLoading}
               rows={6}
               className="w-full px-4 py-3 text-sm text-neutral-700 dark:text-neutral-200 placeholder:text-neutral-400
@@ -190,7 +191,7 @@ export default function ResumeUpload({ onUpload }: ResumeUploadProps) {
                 rounded-xl hover:bg-neutral-800 dark:hover:bg-neutral-200 active:scale-[0.98] transition-all duration-200
                 disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {isLoading ? "Analyzing..." : "Analyze Resume"}
+              {isLoading ? "Indexing..." : "Index document"}
             </button>
           </div>
         )}

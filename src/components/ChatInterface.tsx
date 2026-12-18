@@ -6,22 +6,31 @@ import ChatMessage from "./ChatMessage";
 
 interface ChatInterfaceProps {
   sessionId: string;
+  documentName: string;
   messages: Message[];
+  summary?: string;
+  summarizedCount: number;
   onUserMessage: (msg: Message) => void;
-  onAssistantMessage: (msg: Message) => void;
+  onAssistantMessage: (
+    msg: Message,
+    context: { summary?: string; summarizedCount: number }
+  ) => void;
   readOnly?: boolean;
 }
 
 const STARTER_QUESTIONS = [
-  "Summarize this resume",
-  "What are the key skills?",
-  "Evaluate for a senior role",
-  "Years of experience?",
+  "Summarise this document",
+  "What are the key points?",
+  "What action items are listed?",
+  "What dates or deadlines appear?",
 ];
 
 export default function ChatInterface({
   sessionId,
+  documentName,
   messages,
+  summary,
+  summarizedCount,
   onUserMessage,
   onAssistantMessage,
   readOnly = false,
@@ -57,7 +66,14 @@ export default function ChatInterface({
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId, message: text.trim() }),
+          // The server holds no session state, so the client sends the context.
+          body: JSON.stringify({
+            sessionId,
+            documentName,
+            messages: [...messages, userMsg],
+            summary,
+            summarizedCount,
+          }),
         });
 
         const data = await response.json();
@@ -74,7 +90,10 @@ export default function ChatInterface({
           timestamp: Date.now(),
         };
 
-        onAssistantMessage(assistantMsg);
+        onAssistantMessage(assistantMsg, {
+          summary: data.summary,
+          summarizedCount: data.summarizedCount ?? summarizedCount,
+        });
       } catch (err) {
         const errorMsg: Message = {
           role: "assistant",
@@ -89,13 +108,22 @@ export default function ChatInterface({
           },
           timestamp: Date.now(),
         };
-        onAssistantMessage(errorMsg);
+        onAssistantMessage(errorMsg, { summary, summarizedCount });
       } finally {
         setIsLoading(false);
         inputRef.current?.focus();
       }
     },
-    [sessionId, isLoading, onUserMessage, onAssistantMessage]
+    [
+      sessionId,
+      documentName,
+      messages,
+      summary,
+      summarizedCount,
+      isLoading,
+      onUserMessage,
+      onAssistantMessage,
+    ]
   );
 
   return (
@@ -104,7 +132,7 @@ export default function ChatInterface({
         {messages.length === 0 && !readOnly && (
           <div className="flex flex-col items-center justify-center h-full gap-4 animate-fade-in">
             <p className="text-sm text-neutral-400 animate-fade-in-up">
-              Ask anything about this resume
+              Ask anything about this document
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               {STARTER_QUESTIONS.map((q, i) => (
@@ -148,7 +176,7 @@ export default function ChatInterface({
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
             </svg>
             <p className="text-xs text-neutral-400">
-              Past session &middot; Upload a new resume to chat
+              Past session &middot; Upload a new document to chat
             </p>
           </div>
         </div>
@@ -166,7 +194,7 @@ export default function ChatInterface({
                   sendMessage(input);
                 }
               }}
-              placeholder="Ask about this resume..."
+              placeholder="Ask about this document..."
               disabled={isLoading}
               className="flex-1 bg-transparent text-sm text-neutral-700 dark:text-neutral-200 placeholder:text-neutral-400
                 outline-none disabled:opacity-50 transition-opacity duration-200"

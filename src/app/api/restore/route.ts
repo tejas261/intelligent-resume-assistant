@@ -1,43 +1,41 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSession, getSession } from "@/lib/session";
-import { ingestResume } from "@/lib/rag/ingest";
-import type { ResumeData, Message } from "@/types";
+import { ingestDocument } from "@/lib/rag/ingest";
+import { hasIndex } from "@/lib/rag/vector-store";
+import { structureDocument } from "@/lib/document-structurer";
+import type { DocumentData } from "@/types";
 
-// Restore re-embeds the resume; cold starts also download the embedding model.
+// Restore re-embeds the document; cold starts also download the embedding model.
 export const maxDuration = 60;
 
+/**
+ * Rebuild the vector index for a session that the client restored from its own
+ * storage. The server keeps no session state, so this is the only work needed.
+ * Sessions saved before the preview metadata existed also get it here.
+ */
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { sessionId, resume, messages } = body as {
+    const { sessionId, document } = body as {
       sessionId: string;
-      resume: ResumeData;
-      messages: Message[];
+      document: DocumentData;
     };
 
-    if (!sessionId || !resume) {
+    if (!sessionId || !document?.text) {
       return NextResponse.json(
-        { error: "sessionId and resume are required" },
+        { error: "sessionId and document are required" },
         { status: 400 }
       );
     }
 
-    if (getSession(sessionId)) {
-      return NextResponse.json({ ok: true });
+    let reindexed = false;
+    if (!(await hasIndex(sessionId))) {
+      await ingestDocument(sessionId, document.text);
+      reindexed = true;
     }
 
-    createSession({
-      id: sessionId,
-      resume,
-      messages: messages || [],
-      created_at: Date.now(),
-    });
+    const meta = document.meta ?? (await structureDocument(document.text)) ?? undefined;
 
-    // Rebuild the RAG index. On restore the client may not have persisted
-    // raw_text, so ingestResume falls back to the structured fields.
-    await ingestResume(sessionId, resume);
-
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, reindexed, meta });
   } catch (error) {
     console.error("Restore error:", error);
     return NextResponse.json(

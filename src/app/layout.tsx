@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Resume Assistant",
-  description: "AI-powered resume analysis and candidate evaluation",
+  title: "Document Assistant",
+  description: "Ask questions about any uploaded document",
 };
 
 export default function RootLayout({

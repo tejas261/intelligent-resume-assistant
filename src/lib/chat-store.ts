@@ -1,4 +1,4 @@
-import type { ChatSession } from "@/types";
+import type { Session } from "@/types";
 
 const DB_NAME = "resume-assistant";
 const STORE_NAME = "chat-sessions";
@@ -18,7 +18,7 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveChatSession(session: ChatSession): Promise<void> {
+export async function saveChatSession(session: Session): Promise<void> {
   const db = await openDB();
 
   const all = await getChatSessions();
@@ -37,13 +37,17 @@ export async function saveChatSession(session: ChatSession): Promise<void> {
   });
 }
 
-export async function getChatSessions(): Promise<ChatSession[]> {
+export async function getChatSessions(): Promise<Session[]> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readonly");
     const request = tx.objectStore(STORE_NAME).getAll();
     request.onsuccess = () => {
-      const sessions = request.result as ChatSession[];
+      // Records written before the app became document-agnostic hold `resume`
+      // instead of `document`. They cannot be restored, so drop them here.
+      const sessions = (request.result as Session[]).filter(
+        (s) => s.document?.text
+      );
       sessions.sort((a, b) => b.created_at - a.created_at);
       resolve(sessions);
     };

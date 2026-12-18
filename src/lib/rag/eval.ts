@@ -9,12 +9,12 @@
  * Run:  npm run eval:rag
  *
  * How it works:
- *  - A self-contained sample resume is chunked, embedded, and indexed.
+ *  - A self-contained sample document is chunked, embedded, and indexed.
  *  - A hand-written golden set maps a question -> markers that MUST appear in
  *    at least one retrieved chunk (substring match is robust to chunk
  *    boundaries, unlike exact chunk equality).
  *  - One negative case checks the grounding guardrail: a question with no
- *    answer in the resume should retrieve nothing above the relevance
+ *    answer in the document should retrieve nothing above the relevance
  *    threshold.
  *  - Output is a hit-rate, e.g. "Retrieval hit-rate: 7/8 (87.5%)".
  */
@@ -23,26 +23,38 @@ import { chunkText } from "./chunker";
 
 // Mirrors RELEVANCE_THRESHOLD in tools.ts — below this a chunk is "not relevant".
 const RELEVANCE_THRESHOLD = 0.25;
-const TOP_K = 3;
+// Matches agent.ts: what the app actually retrieves per question.
+const TOP_K = 4;
 
-const SAMPLE_RESUME = `
-Tejas M — Software Engineer
+const SAMPLE_DOCUMENT = `
+Northwind Vendor Onboarding Policy
+Version 4.2, effective 1 January 2026, owner: Procurement Operations.
 
-Summary: Full-stack engineer focused on Node.js backends and AI-powered features.
+Scope: this policy covers all external suppliers that invoice Northwind for
+goods or services above 10,000 USD in any rolling twelve month period.
+Suppliers below that threshold follow the simplified onboarding track.
 
-Experience:
-Software Engineer at Acme. Designed and built a Kafka-based notification
-microservice that processed high-throughput event streams with at-least-once
-delivery. Owned the service end to end and mentored two junior engineers.
+Approval: the vendor manager prepares the onboarding packet. The controller
+approves it for spend between 10,000 and 50,000 USD. The chief financial
+officer approves any commitment above 50,000 USD. Legal reviews every contract
+that includes a data processing clause.
 
-Built an AI pull-request analyser using LangChain and GPT-4 with tool/function
-calling. It reviews diffs and posts structured feedback to Slack, cutting manual
-review effort by around 60 percent.
+Termination: either party may end the agreement with 30 days written notice.
+A breach of the security schedule allows immediate termination, with no notice
+period and no refund of prepaid fees.
 
-Skills: Node.js, Express, Next.js, React, TypeScript, MongoDB, MySQL,
-PostgreSQL, Docker, AWS, Git.
+Data retention: supplier invoices, purchase orders and approval records are
+kept for 7 years. Personal data collected during onboarding is deleted 90 days
+after the supplier record closes. Backups rotate every night and are kept for
+35 days.
 
-Education: Bachelor of Engineering in Computer Science, 2024.
+Payment: invoices are paid 45 days from the invoice date. A 2 percent early
+payment discount applies if the invoice is settled within 10 days.
+
+Security: suppliers that process personal data must provide a completed
+security questionnaire and an annual penetration test summary. Access to
+Northwind systems is granted through single sign-on only, and is reviewed
+every quarter.
 `;
 
 interface GoldenCase {
@@ -54,22 +66,25 @@ interface GoldenCase {
 }
 
 const GOLDEN: GoldenCase[] = [
-  { question: "Does the candidate have message queue experience?", expectIncludes: ["kafka"] },
-  { question: "What AI or LLM projects have they built?", expectIncludes: ["langchain", "gpt-4", "analyser"] },
-  { question: "Which databases does the candidate know?", expectIncludes: ["mongodb", "mysql", "postgresql"] },
-  { question: "Do they have any leadership or mentoring experience?", expectIncludes: ["mentor"] },
-  { question: "What frontend frameworks can they use?", expectIncludes: ["react", "next.js"] },
-  { question: "What is their highest level of education?", expectIncludes: ["bachelor", "computer science"] },
+  { question: "How much notice is needed to end the agreement?", expectIncludes: ["30 days"] },
+  { question: "Who approves a spend of 40,000 USD?", expectIncludes: ["controller"] },
+  { question: "When do invoices get paid?", expectIncludes: ["45 days", "invoice date"] },
+  { question: "How long are invoices and approval records kept?", expectIncludes: ["7 years"] },
+  { question: "After how long is personal data deleted?", expectIncludes: ["90 days", "personal data"] },
+  { question: "Which suppliers must provide a security questionnaire?", expectIncludes: ["security questionnaire"] },
+  { question: "What happens to suppliers below 10,000 USD?", expectIncludes: ["simplified onboarding"] },
   // Negative case — tests the grounding guardrail, not retrieval recall.
-  { question: "How many years did they play professional football?", expectNoMatch: true },
+  // Off-topic on purpose. Note: a question that shares the document's subject
+  // but is not answered (e.g. "how many employees?") still scores ~0.45, so the
+  // threshold cannot catch it — the model's reading of the passages does.
+  { question: "What is the current share price on the stock exchange?", expectNoMatch: true },
 ];
 
 async function main() {
   const sessionId = "eval";
-  // Smaller chunks than the app default: this short sample resume would
-  // otherwise collapse into one chunk, diluting similarity. (Demonstrates
-  // exactly why chunk size is a tunable that the eval lets you compare.)
-  const chunks = chunkText(SAMPLE_RESUME, { size: 45, overlap: 10 });
+  // Matches the app default from chunker.ts; this is the tunable the eval
+  // exists to compare, so change it here to test a different chunk size.
+  const chunks = chunkText(SAMPLE_DOCUMENT);
   await buildIndex(sessionId, chunks);
   console.log(`Indexed ${chunks.length} chunks. Running ${GOLDEN.length} cases (top_k=${TOP_K}).\n`);
 

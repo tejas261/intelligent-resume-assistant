@@ -1,20 +1,25 @@
 "use client";
 
 import { useState, useCallback, useEffect } from "react";
-import type { ResumeData, Message, ChatSession } from "@/types";
+import type { DocumentData, Message, Session } from "@/types";
 import { getChatSessions, saveChatSession } from "@/lib/chat-store";
-import ResumeUpload from "@/components/ResumeUpload";
-import ResumePreview from "@/components/ResumePreview";
+import DocumentUpload from "@/components/DocumentUpload";
+import DocumentPreview from "@/components/DocumentPreview";
 import ChatInterface from "@/components/ChatInterface";
 import Sidebar from "@/components/Sidebar";
 import ThemeToggle from "@/components/ThemeToggle";
 
 export default function Home() {
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [resume, setResume] = useState<ResumeData | null>(null);
+  const [document, setDocument] = useState<DocumentData | null>(null);
+  const [chunks, setChunks] = useState<number | undefined>(undefined);
   const [messages, setMessages] = useState<Message[]>([]);
+  // The server keeps no conversation state. This is the whole context, and it
+  // is persisted in IndexedDB with the session.
+  const [summary, setSummary] = useState<string | undefined>(undefined);
+  const [summarizedCount, setSummarizedCount] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [pastSessions, setPastSessions] = useState<ChatSession[]>([]);
+  const [pastSessions, setPastSessions] = useState<Session[]>([]);
   const [, setIsRestoring] = useState(false);
 
   useEffect(() => {
@@ -29,16 +34,22 @@ export default function Home() {
   }, []);
 
   const handleUpload = useCallback(
-    async (newSessionId: string, newResume: ResumeData) => {
+    async (
+      newSessionId: string,
+      newDocument: DocumentData,
+      newChunks: number
+    ) => {
       setSessionId(newSessionId);
-      setResume(newResume);
+      setDocument(newDocument);
+      setChunks(newChunks);
       setMessages([]);
-      const { raw_text: _omitted, ...resumeWithoutRaw } = newResume;
+      setSummary(undefined);
+      setSummarizedCount(0);
       await saveChatSession({
         id: newSessionId,
-        resumeName: newResume.name,
-        resume: resumeWithoutRaw,
+        document: newDocument,
         messages: [],
+        chunks: newChunks,
         created_at: Date.now(),
       });
       await refreshSessions();
@@ -46,25 +57,29 @@ export default function Home() {
     [refreshSessions]
   );
 
-  const handleUserMessage = useCallback(
-    (msg: Message) => {
-      setMessages((prev) => [...prev, msg]);
-    },
-    []
-  );
+  const handleUserMessage = useCallback((msg: Message) => {
+    setMessages((prev) => [...prev, msg]);
+  }, []);
 
   const handleAssistantMessage = useCallback(
-    async (msg: Message) => {
+    async (
+      msg: Message,
+      context: { summary?: string; summarizedCount: number }
+    ) => {
+      setSummary(context.summary);
+      setSummarizedCount(context.summarizedCount);
+
       setMessages((prev) => {
         const updated = [...prev, msg];
 
-        if (sessionId && resume) {
-          const { raw_text: _omitted, ...resumeWithoutRaw } = resume;
+        if (sessionId && document) {
           saveChatSession({
             id: sessionId,
-            resumeName: resume.name,
-            resume: resumeWithoutRaw,
+            document,
             messages: updated,
+            chunks,
+            summary: context.summary,
+            summarizedCount: context.summarizedCount,
             created_at: Date.now(),
           }).then(refreshSessions);
         }
@@ -72,32 +87,44 @@ export default function Home() {
         return updated;
       });
     },
-    [sessionId, resume, refreshSessions]
+    [sessionId, document, chunks, refreshSessions]
   );
 
   const handleReset = useCallback(() => {
     setSessionId(null);
-    setResume(null);
+    setDocument(null);
+    setChunks(undefined);
     setMessages([]);
+    setSummary(undefined);
+    setSummarizedCount(0);
   }, []);
 
-  const handleSelectSession = useCallback(async (session: ChatSession) => {
-    const resumeData = { ...session.resume, raw_text: "" } as ResumeData;
+  const handleSelectSession = useCallback(async (session: Session) => {
     setSessionId(session.id);
-    setResume(resumeData);
+    setDocument(session.document);
+    setChunks(session.chunks);
     setMessages(session.messages);
+    setSummary(session.summary);
+    setSummarizedCount(session.summarizedCount ?? 0);
     setIsRestoring(true);
 
     try {
-      await fetch("/api/restore", {
+      const response = await fetch("/api/restore", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sessionId: session.id,
-          resume: resumeData,
-          messages: session.messages,
+          document: session.document,
         }),
       });
+      const data = await response.json();
+
+      // Older sessions get their preview metadata on first restore.
+      if (data.meta && !session.document.meta) {
+        const updated = { ...session, document: { ...session.document, meta: data.meta } };
+        setDocument(updated.document);
+        await saveChatSession(updated);
+      }
     } catch {
       // Session restore failed silently — chat will still work for display
     } finally {
@@ -105,7 +132,7 @@ export default function Home() {
     }
   }, []);
 
-  if (!sessionId || !resume) {
+  if (!sessionId || !document) {
     return (
       <div className="flex-1 flex h-screen animate-fade-in">
         {sidebarOpen && pastSessions.length > 0 && (
@@ -138,14 +165,14 @@ export default function Home() {
 
           <div className="mb-10 text-center animate-fade-in-up">
             <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100 tracking-tight">
-              Resume Assistant
+              Document Assistant
             </h1>
             <p className="text-sm text-neutral-400 mt-2">
-              Upload a resume to start analyzing
+              Upload a document to start asking questions
             </p>
           </div>
           <div className="animate-fade-in-up" style={{ animationDelay: "100ms" }}>
-            <ResumeUpload onUpload={handleUpload} />
+            <DocumentUpload onUpload={handleUpload} />
           </div>
         </div>
       </div>
@@ -176,8 +203,9 @@ export default function Home() {
             sidebarOpen ? "opacity-0 pointer-events-none" : "opacity-100"
           }`}
         >
-          <ResumePreview
-            resume={resume}
+          <DocumentPreview
+            document={document}
+            chunks={chunks}
             onReset={handleReset}
             onOpenSidebar={() => setSidebarOpen(true)}
           />
@@ -186,12 +214,12 @@ export default function Home() {
 
       <main className="flex-1 flex flex-col min-h-0 h-full overflow-hidden">
         <div className="px-4 py-3 border-b border-neutral-100 dark:border-neutral-800 shrink-0 flex items-center justify-between">
-          <div>
+          <div className="min-w-0">
             <h1 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              Resume Assistant
+              Document Assistant
             </h1>
-            <p className="text-xs text-neutral-400">
-              Analyzing {resume.name}&apos;s resume
+            <p className="text-xs text-neutral-400 truncate">
+              Analyzing {document.name}
             </p>
           </div>
           <ThemeToggle />
@@ -200,7 +228,10 @@ export default function Home() {
         <div className="flex-1 min-h-0 overflow-hidden">
           <ChatInterface
             sessionId={sessionId}
+            documentName={document.name}
             messages={messages}
+            summary={summary}
+            summarizedCount={summarizedCount}
             onUserMessage={handleUserMessage}
             onAssistantMessage={handleAssistantMessage}
           />

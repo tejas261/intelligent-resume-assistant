@@ -1,4 +1,4 @@
-import { CloudClient, type Collection } from "chromadb";
+import { Pool } from "pg";
 import { embed, embedBatch } from "./embeddings";
 
 export interface RetrievedChunk {
@@ -7,43 +7,57 @@ export interface RetrievedChunk {
   score: number;
 }
 
-// Single multi-tenant collection. Each chunk carries a `sessionId` in its
-// metadata, and every read/write is scoped by a `where: { sessionId }` filter.
-// This is the standard hosted-vector-DB pattern: one durable index that
-// survives serverless cold starts (unlike the old in-memory FAISS index),
-// rather than one index object per session.
-const COLLECTION_NAME = "resume_chunks";
+// Dimension of Xenova/all-MiniLM-L6-v2. Changing embedding model means changing
+// this and the `embedding vector(384)` column together.
+const EMBEDDING_DIM = 384;
 
-// Cosine space so query distances are cosine distance (1 - similarity); we
-// convert back to similarity below to preserve the [-1, 1] "higher = better"
-// contract the rest of the app (tools.ts, eval.ts) relies on.
-let collectionPromise: Promise<Collection> | null = null;
+// Next.js dev recompiles re-run this module, so a module-level pool would leak
+// a connection pool per reload. Cache it on globalThis outside production.
+const globalForPg = globalThis as unknown as { pgPool?: Pool };
 
-function getCollection(): Promise<Collection> {
-  if (!collectionPromise) {
-    const client = new CloudClient({
-      apiKey: process.env.CHROMA_API_KEY,
-      tenant: process.env.CHROMA_TENANT,
-      database: process.env.CHROMA_DATABASE,
-    });
-    // Bring-your-own embeddings: we pass precomputed vectors on every add and
-    // query, so the collection needs no server-side embedding function.
-    collectionPromise = client.getOrCreateCollection({
-      name: COLLECTION_NAME,
-      embeddingFunction: null,
-      configuration: { hnsw: { space: "cosine" } },
-    });
+function getPool(): Pool {
+  if (!globalForPg.pgPool) {
+    // ssl mode comes from the URL (`?sslmode=require` for Neon, nothing for
+    // local docker), so no connection options need branching here.
+    globalForPg.pgPool = new Pool({ connectionString: process.env.DATABASE_URL });
   }
-  return collectionPromise;
+  return globalForPg.pgPool;
 }
 
-// Stable, collection-unique id for a session's chunk. Rebuilds delete by
-// sessionId first, so ids never collide across sessions or across rebuilds.
-const chunkId = (sessionId: string, i: number) => `${sessionId}#${i}`;
+// Schema is created on first use so a fresh database (or a new Neon branch)
+// needs no manual migration step.
+let schemaPromise: Promise<void> | null = null;
+
+function ensureSchema(): Promise<void> {
+  if (!schemaPromise) {
+    schemaPromise = (async () => {
+      const pool = getPool();
+      await pool.query("CREATE EXTENSION IF NOT EXISTS vector");
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS document_chunks (
+          session_id  text    NOT NULL,
+          chunk_index integer NOT NULL,
+          content     text    NOT NULL,
+          embedding   vector(${EMBEDDING_DIM}) NOT NULL,
+          PRIMARY KEY (session_id, chunk_index)
+        )
+      `);
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS document_chunks_embedding_idx
+        ON document_chunks USING hnsw (embedding vector_cosine_ops)
+      `);
+    })().catch((err) => {
+      // Don't cache a failed setup; let the next request retry.
+      schemaPromise = null;
+      throw err;
+    });
+  }
+  return schemaPromise;
+}
 
 /**
- * Embed the given chunks and (re)build this session's slice of the shared
- * Chroma index. Replaces any existing chunks for that session.
+ * Embed the given chunks and (re)build this session's rows. Replaces any
+ * existing chunks for that session.
  *
  * @returns number of chunks indexed
  */
@@ -51,21 +65,32 @@ export async function buildIndex(
   sessionId: string,
   chunks: string[],
 ): Promise<number> {
-  const collection = await getCollection();
-
-  // Replace semantics: clear the session's old chunks first so a shorter new
-  // resume can't leave stale chunks behind.
-  await collection.delete({ where: { sessionId } });
-
-  if (chunks.length === 0) return 0;
-
+  await ensureSchema();
   const embeddings = await embedBatch(chunks);
-  await collection.add({
-    ids: chunks.map((_, i) => chunkId(sessionId, i)),
-    embeddings,
-    documents: chunks,
-    metadatas: chunks.map(() => ({ sessionId })),
-  });
+
+  // Delete + insert in one transaction so a failed rebuild can't leave a
+  // session with half its chunks, and a shorter new document can't leave stale
+  // higher-index rows behind.
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("DELETE FROM document_chunks WHERE session_id = $1", [
+      sessionId,
+    ]);
+    for (let i = 0; i < chunks.length; i++) {
+      await client.query(
+        `INSERT INTO document_chunks (session_id, chunk_index, content, embedding)
+         VALUES ($1, $2, $3, $4::vector)`,
+        [sessionId, i, chunks[i], JSON.stringify(embeddings[i])],
+      );
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 
   return chunks.length;
 }
@@ -79,37 +104,60 @@ export async function semanticSearch(
   query: string,
   k = 4,
 ): Promise<RetrievedChunk[]> {
-  const collection = await getCollection();
+  await ensureSchema();
   const queryEmbedding = await embed(query);
 
-  const result = await collection.query({
-    queryEmbeddings: [queryEmbedding],
-    nResults: k,
-    where: { sessionId },
-    include: ["documents", "distances"],
-  });
+  // `<=>` is cosine distance; convert to similarity to keep the [-1, 1]
+  // "higher = better" contract the rest of the app relies on.
+  const result = await getPool().query<{ content: string; score: number }>(
+    `SELECT content,
+            1 - (embedding <=> $2::vector) AS score
+     FROM document_chunks
+     WHERE session_id = $1
+     ORDER BY embedding <=> $2::vector
+     LIMIT $3`,
+    [sessionId, JSON.stringify(queryEmbedding), k],
+  );
 
-  const documents = result.documents[0] ?? [];
-  const distances = result.distances[0] ?? [];
+  return result.rows.map((row) => ({
+    text: row.content,
+    score: Number(row.score),
+  }));
+}
 
-  const chunks: RetrievedChunk[] = [];
-  for (let i = 0; i < documents.length; i++) {
-    const text = documents[i];
-    const distance = distances[i];
-    if (text == null || distance == null) continue;
-    // cosine distance -> cosine similarity
-    chunks.push({ text, score: 1 - distance });
-  }
-  return chunks;
+/**
+ * Exact substring lookup. Embeddings miss literal tokens (codes, names, clause
+ * numbers), so this backs them up. Returns plain text, not scores.
+ */
+export async function keywordSearch(
+  sessionId: string,
+  term: string,
+  k = 4,
+): Promise<string[]> {
+  await ensureSchema();
+  const result = await getPool().query<{ content: string }>(
+    `SELECT content
+     FROM document_chunks
+     WHERE session_id = $1 AND content ILIKE $2
+     ORDER BY chunk_index
+     LIMIT $3`,
+    [sessionId, `%${term}%`, k],
+  );
+  return result.rows.map((row) => row.content);
 }
 
 export async function hasIndex(sessionId: string): Promise<boolean> {
-  const collection = await getCollection();
-  const result = await collection.get({ where: { sessionId }, limit: 1 });
-  return result.ids.length > 0;
+  await ensureSchema();
+  const result = await getPool().query(
+    "SELECT EXISTS (SELECT 1 FROM document_chunks WHERE session_id = $1) AS present",
+    [sessionId],
+  );
+  return result.rows[0].present as boolean;
 }
 
 export async function clearIndex(sessionId: string): Promise<void> {
-  const collection = await getCollection();
-  await collection.delete({ where: { sessionId } });
+  await ensureSchema();
+  await getPool().query("DELETE FROM document_chunks WHERE session_id = $1", [
+    sessionId,
+  ]);
 }

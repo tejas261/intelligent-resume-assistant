@@ -40,12 +40,12 @@ export default function StructuredResponse({ data }: StructuredResponseProps) {
 
         <span
           className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-            data.source === "resume"
+            data.source === "document"
               ? "bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400"
               : "bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400"
           }`}
         >
-          {data.source === "resume" ? "From resume" : "Inference"}
+          {data.source === "document" ? "From document" : "Inference"}
         </span>
       </div>
 
@@ -65,7 +65,7 @@ export default function StructuredResponse({ data }: StructuredResponseProps) {
             />
           </svg>
           <p className="text-xs text-neutral-400">
-            Not in resume: {data.missing_data.join(", ")}
+            Not in document: {data.missing_data.join(", ")}
           </p>
         </div>
       )}
