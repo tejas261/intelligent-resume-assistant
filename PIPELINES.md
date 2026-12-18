@@ -453,37 +453,67 @@ The summary is untrusted input, like the question.
 
 ### 9.1 A fixed document and a fixed question set
 
-**Decision**: one policy document and 8 questions.
-Seven questions have an expected string. One question is off-topic.
+**Decision**: one policy document and 33 questions.
+Twenty-seven questions have expected markers.
+Three questions are off-topic.
+Three questions are in-domain but not answered by the document.
+The eval runs the real answer path and adds an LLM judge.
 
 **Why**: a change to chunking, top-k or the threshold needs a measured result.
-The off-topic question tests the guardrail, not the recall.
+The unanswerable questions test the guardrail, not the recall.
 
 **Alternatives rejected**
 
 - A live document: the score changes with the file.
-- An LLM judge: cost and variance.
 - Manual checks: slow and easy to skip.
+- BLEU or ROUGE: n-gram overlap punishes a correct paraphrase and rewards copied wording.
 
-### 9.2 Pass rule matches the app
+### 9.2 Metrics
 
-**Decision**: a positive case passes when an expected string appears in the top 4.
-The negative case passes only when no chunk passes the threshold.
+**Decision**: measure retrieval and answer quality at K=4.
+
+| Metric | Question it answers |
+|---|---|
+| Precision@K | How many returned chunks are relevant? |
+| Recall@K | How many relevant chunks came back? |
+| MRR@K | How early does the first relevant chunk appear? |
+| nDCG@K | How good is the whole ranking? |
+| Hit@K | Did any relevant chunk come back? |
+| Abstention | Did the app refuse an unanswerable question? |
+| Judge score | How good is the answer, per an LLM? |
+
+**Why**: one number hides the failure mode.
+A hit rate says nothing about ranking order.
+Precision and recall separate a narrow miss from a noisy result.
+
+**Alternatives rejected**
+
+- Hit rate only: it cannot show a bad rank or many irrelevant chunks.
+- BLEU or ROUGE: they need one reference answer and they punish valid paraphrases.
+- A human panel: slow and not repeatable.
+
+### 9.3 Pass rule matches the app
+
+**Decision**: a positive case passes when a relevant chunk appears in the top 4.
+An off-topic case passes only when no chunk passes the threshold and the answer refuses.
+An in-domain unanswerable case passes when the answer refuses.
 
 **Why**: the eval must measure the settings that run in production.
 An early run used top-3 and reported a false failure.
 
 **Alternative rejected**: checking only the top score. The answer may sit at rank 4.
 
-### 9.3 Results
+### 9.4 Results
 
-- 8 of 8 cases pass.
-- Real answers score 0.44 to 0.69.
-- The off-topic question scores 0.157.
+- Hit rate 27/27, Precision@4 0.306, Recall@4 1.000, MRR@4 1.000, nDCG@4 0.997.
+- Abstention 6/6. Case pass 33/33.
+- Judge mean 5.00/5 over 27 of 33 answers. Six judge calls returned truncated JSON.
+- Precision@4 is close to 0.250, because most questions have one relevant chunk.
 - One real failure was found this way: the paragraph merge. The score moved from 0.206 to 0.618 after the fix.
 
-**Interview point**: a small fixed eval found a real bug that a manual check missed.
-The eval is cheap, and it protects the chunking and retrieval settings.
+**Interview point**: a fixed eval found a real bug that a manual check missed.
+The judge is the same model as the app, so its score is a signal, not a calibrated measure.
+These scores are not comparable with BEIR or MS MARCO, because the eval uses one 20-chunk document.
 
 ---
 

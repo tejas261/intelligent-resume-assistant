@@ -142,28 +142,47 @@ existing structured-output guardrails (`confidence`, `source`, `missing_data`).
 
 ## Evaluating retrieval — `eval.ts`
 
-Retrieval quality is measured, not eyeballed. `src/lib/rag/eval.ts` is a small
-harness:
+Retrieval and answer quality are measured, not eyeballed.
+`src/lib/rag/eval.ts`:
 
-- a self-contained sample resume is chunked, embedded, and indexed;
-- a hand-written **golden set** maps each question to markers that must appear
-  in a retrieved chunk (substring match, robust to chunk boundaries);
-- one **negative case** checks the grounding guardrail — a question with no
-  answer in the resume must retrieve nothing above the relevance threshold;
-- output is a single **hit-rate**.
+- chunks, embeds and indexes a fixed sample document;
+- maps each question to marker strings. A chunk is relevant when it contains a
+  marker, so the labels survive a chunk-size change;
+- runs the real answer path, then asks an LLM judge to score the answer from 1
+  to 5;
+- keeps six unanswerable cases. Three are off-topic. Three are in-domain but
+  not answered by the document.
+
+Metrics at K=4, the value the app uses:
+
+| Metric | Question it answers |
+|---|---|
+| Precision@K | How many returned chunks are relevant? |
+| Recall@K | How many relevant chunks came back? |
+| MRR@K | How early does the first relevant chunk appear? |
+| nDCG@K | How good is the whole ranking? |
+| Hit@K | Did any relevant chunk come back? |
+| Abstention | Did the app refuse an unanswerable question? |
+| Judge mean | How good is the answer, per the model? |
 
 ```bash
 npm run eval:rag
 ```
 
-**Why it earns its keep:** the first run scored **5/7 (71%)** — the short sample
-resume collapsed into a single chunk (size 120), which diluted similarity so
-specific queries ("which databases?") fell below the relevance threshold.
-Dropping chunk size to 45 split it into 3 chunks and the score rose to
-**7/7 (100%)**, with the out-of-scope question correctly returning nothing
-(top score 0.082 vs the 0.25 threshold). That is the whole point of the eval:
-it turns "improving RAG" into a measured decision and catches regressions when
-chunk size, the embedding model, or the threshold changes.
+**Why it earns its keep:** the eval found a real chunking bug. A payment
+sentence and a security sentence shared one chunk, so the correct chunk scored
+**0.206** and fell below the 0.25 threshold. Splitting on paragraph boundaries
+moved it to **0.618**.
+
+Current run: hit rate **27/27**, Precision@4 **0.306**, Recall@4 **1.000**,
+MRR@4 **1.000**, nDCG@4 **0.997**, abstention **6/6**, case pass **33/33**.
+Judge **5.00/5 over 27 of 33 answers**. Six judge calls returned truncated JSON.
+The judge token limit is now 400. A rerun is pending.
+
+Three readings need care. Precision@4 divides by 4, so one relevant chunk per
+question gives 0.25 by definition. The judge uses the same model as the app, so
+its score is a signal, not a calibrated measure. These numbers are not
+comparable with BEIR or MS MARCO, because the eval uses one 20-chunk document.
 
 ## Running it
 
