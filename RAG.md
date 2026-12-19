@@ -176,8 +176,9 @@ moved it to **0.618**.
 
 Current run: hit rate **27/27**, Precision@4 **0.306**, Recall@4 **1.000**,
 MRR@4 **1.000**, nDCG@4 **0.997**, abstention **6/6**, case pass **33/33**.
-Judge **5.00/5 over 27 of 33 answers**. Six judge calls returned truncated JSON.
-The judge token limit is now 400. A rerun is pending.
+Judge **5.00/5 over 32 of 33 answers**. One judge call returned no usable score.
+The judge is a separate request, so a missing score does not change the case
+pass count.
 
 Three readings need care. Precision@4 divides by 4, so one relevant chunk per
 question gives 0.25 by definition. The judge uses the same model as the app, so

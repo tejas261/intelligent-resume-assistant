@@ -507,7 +507,8 @@ An early run used top-3 and reported a false failure.
 
 - Hit rate 27/27, Precision@4 0.306, Recall@4 1.000, MRR@4 1.000, nDCG@4 0.997.
 - Abstention 6/6. Case pass 33/33.
-- Judge mean 5.00/5 over 27 of 33 answers. Six judge calls returned truncated JSON.
+- Judge mean 5.00/5 over 32 of 33 answers. One judge call returned no usable score.
+- The judge is a separate request. A missing judge score does not change the case pass result.
 - Precision@4 is close to 0.250, because most questions have one relevant chunk.
 - One real failure was found this way: the paragraph merge. The score moved from 0.206 to 0.618 after the fix.
 
